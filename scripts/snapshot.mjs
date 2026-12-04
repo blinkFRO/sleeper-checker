@@ -21,15 +21,15 @@ async function get(path) {
 async function loadPlayers(sport) {
   const file = `${CACHE}/players-${sport}.json`;
   let cached = await readJson(file, null);
-  if (!cached || now - cached.fetchedAt > DAY) {
+  if (!cached || cached.v !== 2 || now - cached.fetchedAt > DAY) {
     try {
       const all = await get(`/players/${sport}`);
       const slim = {};
       for (const [id, p] of Object.entries(all)) {
         const name = p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || id;
-        slim[id] = [name, p.position || '', p.team || ''];
+        slim[id] = [name, p.position || '', p.team || '', p.injury_status || ''];
       }
-      cached = { fetchedAt: now, players: slim };
+      cached = { v: 2, fetchedAt: now, players: slim };
       await fs.mkdir(CACHE, { recursive: true });
       await fs.writeFile(file, JSON.stringify(cached));
     } catch (e) {
@@ -40,6 +40,34 @@ async function loadPlayers(sport) {
   return cached.players;
 }
 
+const SEVERE = new Set(['Out', 'IR', 'PUP', 'Sus', 'Doubtful', 'COV', 'NA', 'DNR']);
+
+// Bye weeks come from Sleeper's unofficial schedule endpoint. If it fails, bye flags are skipped.
+async function loadByes(season, week) {
+  try {
+    const r = await fetch(`https://api.sleeper.com/schedule/nfl/regular/${season}`);
+    if (!r.ok) return null;
+    const games = await r.json();
+    const all = new Set(), playing = new Set();
+    for (const g of games) {
+      all.add(g.home); all.add(g.away);
+      if (Number(g.week) === week) { playing.add(g.home); playing.add(g.away); }
+    }
+    return playing.size ? { all, playing } : null;
+  } catch { return null; }
+}
+
+async function loadTrending(sport) {
+  const out = {};
+  for (const kind of ['add', 'drop']) {
+    try {
+      const list = await get(`/players/${sport}/trending/${kind}?lookback_hours=24&limit=15`);
+      out[kind] = list.map(x => ({ id: x.player_id, count: x.count }));
+    } catch { out[kind] = []; }
+  }
+  return out;
+}
+
 const prev = await readJson(DATA, { leagues: [] });
 const prevLeagues = new Map(prev.leagues.map(l => [l.id, l]));
 
@@ -47,6 +75,7 @@ const user = await get(`/user/${cfg.username}`);
 if (!user || !user.user_id) throw new Error(`Sleeper user "${cfg.username}" not found`);
 
 const leaguesOut = [];
+const trending = {};
 
 for (const sport of cfg.sports) {
   let state, leagues, players;
@@ -59,9 +88,15 @@ for (const sport of cfg.sports) {
   } catch (e) {
     console.warn(`Skipping ${sport}: ${e.message}`);
     for (const l of prev.leagues) if (l.sport === sport) leaguesOut.push(l);
+    if (prev.trending?.[sport]) trending[sport] = prev.trending[sport];
     continue;
   }
   const week = Math.max(1, Number(state.week) || 1);
+  const byes = sport === 'nfl' && state.season_type === 'regular' ? await loadByes(state.seasonUsed, week) : null;
+  const tr = await loadTrending(sport);
+  const trPlayers = {};
+  [...tr.add, ...tr.drop].forEach(x => { trPlayers[x.id] = players[x.id] || [x.id, '', '', '']; });
+  trending[sport] = { add: tr.add, drop: tr.drop, players: trPlayers };
 
   for (const lg of leagues) {
     const old = prevLeagues.get(lg.league_id);
@@ -74,15 +109,27 @@ for (const sport of cfg.sports) {
       const userMap = new Map(users.map(u => [u.user_id, u]));
       const oldOwners = new Map((old?.owners || []).map(o => [o.rosterId, o]));
 
+      const slots = (lg.roster_positions || []).filter(p => !['BN', 'IR', 'TAXI'].includes(p));
       const owners = rosters.map(r => {
         const u = userMap.get(r.owner_id);
-        const starters = (r.starters || []).filter(s => s && s !== '0');
+        const raw = r.starters || [];
+        const starters = raw.filter(s => s && s !== '0');
+        const issues = [];
+        raw.forEach((pid, i) => {
+          const slot = slots[i] || 'Slot';
+          if (!pid || pid === '0') { issues.push({ k: 'empty', slot }); return; }
+          const p = players[pid] || [];
+          if (byes && p[2] && byes.all.has(p[2]) && !byes.playing.has(p[2])) issues.push({ k: 'bye', slot, pid });
+          else if (SEVERE.has(p[3])) issues.push({ k: 'out', slot, pid });
+          else if (p[3] === 'Questionable') issues.push({ k: 'q', slot, pid });
+        });
         const o = oldOwners.get(r.roster_id);
         const rec = {
           rosterId: r.roster_id,
           name: u?.display_name || 'Unassigned',
           team: u?.metadata?.team_name || '',
           starters,
+          issues,
           trackingSince: o?.trackingSince || now,
           lastChange: o?.lastChange || null,
           history: o?.history || [],
@@ -118,6 +165,22 @@ for (const sport of cfg.sports) {
         .sort((a, b) => b.created - a.created)
         .slice(0, 300);
 
+      // Scoreboard: this week and last week.
+      const scoreboard = [];
+      for (const w of [week, week - 1]) {
+        if (w < 1) continue;
+        try {
+          const ms = (await get(`/league/${lg.league_id}/matchups/${w}`)) || [];
+          const groups = new Map();
+          for (const m of ms) {
+            if (m.matchup_id == null) continue;
+            if (!groups.has(m.matchup_id)) groups.set(m.matchup_id, []);
+            groups.get(m.matchup_id).push({ r: m.roster_id, p: Math.round((m.points || 0) * 100) / 100 });
+          }
+          scoreboard.push({ week: w, games: [...groups.values()] });
+        } catch (e) { console.warn(`Matchups ${lg.name} week ${w}: ${e.message}`); }
+      }
+
       // Only ship names for players we actually mention.
       const ids = new Set();
       owners.forEach(o => { o.starters.forEach(i => ids.add(i)); o.history.forEach(h => [...h.added, ...h.removed].forEach(i => ids.add(i))); });
@@ -127,7 +190,7 @@ for (const sport of cfg.sports) {
 
       leaguesOut.push({
         id: lg.league_id, name: lg.name, sport, season: state.seasonUsed, week,
-        owners, transactions, players: names,
+        owners, transactions, scoreboard, players: names,
       });
     } catch (e) {
       console.warn(`League ${lg.name} failed: ${e.message}`);
@@ -137,5 +200,5 @@ for (const sport of cfg.sports) {
 }
 
 await fs.mkdir('data', { recursive: true });
-await fs.writeFile(DATA, JSON.stringify({ checkedAt: now, username: cfg.username, leagues: leaguesOut }));
+await fs.writeFile(DATA, JSON.stringify({ checkedAt: now, username: cfg.username, leagues: leaguesOut, trending }));
 console.log(`Saved ${leaguesOut.length} leagues`);
