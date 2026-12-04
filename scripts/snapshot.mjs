@@ -65,6 +65,7 @@ for (const sport of cfg.sports) {
 
   for (const lg of leagues) {
     const old = prevLeagues.get(lg.league_id);
+    if ((cfg.excludeLeagues || []).some(n => n.toLowerCase() === lg.name.toLowerCase())) continue;
     try {
       const users = await get(`/league/${lg.league_id}/users`);
       const me = users.find(u => u.user_id === user.user_id);
