@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>League Watch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f4;--panel:#fff;--ink:#17202b;--mute:#5d6b7a;--line:#d9e0e7;--fresh:#1f8a4c;--warn:#c27a0a;--stale:#c23b3b;--accent:#1d4ed8}
+@media (prefers-color-scheme:dark){:root{--bg:#10151b;--panel:#18202a;--ink:#e8edf2;--mute:#92a0af;--line:#27323f;--fresh:#3ecf80;--warn:#f0a93b;--stale:#f06a6a;--accent:#7aa2ff}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.45 Barlow,system-ui,sans-serif}
+h1,h2,.t{font-family:"Barlow Semi Condensed",Barlow,system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 14px 8px;border-bottom:1px solid var(--line)}
+h1{margin:0 0 8px;font-size:22px;font-weight:700;display:flex;justify-content:space-between;align-items:baseline}
+h1 small{font:500 13px Barlow,sans-serif;color:var(--mute)}
+.row{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.row::-webkit-scrollbar{display:none}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 13px;white-space:nowrap;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:0;margin-top:6px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:9px}
+main{padding:10px 14px 40px;max-width:640px;margin:0 auto}
+.note{color:var(--mute);font-size:14px;margin:6px 2px 10px}
+.item{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--mute);border-radius:6px;margin-bottom:8px;padding:10px 12px}
+.item.fresh{border-left-color:var(--fresh)}.item.warn{border-left-color:var(--warn)}.item.stale{border-left-color:var(--stale)}
+.top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.name{font-weight:700;font-size:18px;font-family:"Barlow Semi Condensed",sans-serif}
+.team{color:var(--mute);font-size:14px}
+.when{font:700 17px "Barlow Semi Condensed",sans-serif;text-align:right;white-space:nowrap}
+.fresh .when{color:var(--fresh)}.warn .when{color:var(--warn)}.stale .when{color:var(--stale)}
+.sub{color:var(--mute);font-size:13px;text-align:right}
+details summary{cursor:pointer;color:var(--accent);font-size:14px;margin-top:6px;list-style:none}
+details summary::-webkit-details-marker{display:none}
+.chg{font-size:14px;margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
+.plus{color:var(--fresh)}.minus{color:var(--stale)}
+.badge{font:700 12px "Barlow Semi Condensed",sans-serif;padding:1px 8px;border-radius:4px;background:var(--ink);color:var(--bg)}
+.mv{margin-top:6px;font-size:15px}
+.empty{text-align:center;color:var(--mute);padding:40px 10px}
+.err{background:var(--panel);border:1px solid var(--stale);border-radius:8px;padding:14px;margin:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>League Watch <small id="checked"></small></h1>
+  <div class="row" id="leagues" role="group" aria-label="Leagues"></div>
+  <div class="seg" role="group" aria-label="View">
+    <button id="vL" aria-pressed="true">Lineups</button>
+    <button id="vM" aria-pressed="false">Roster moves</button>
+  </div>
+</header>
+<main id="main"></main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let data, leagueId = null, view = 'L', filter = 'all';
+
+function ago(ms){
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 90) return 'just now';
+  const m = s / 60; if (m < 60) return Math.round(m) + 'm ago';
+  const h = m / 60; if (h < 48) return Math.round(h) + 'h ago';
+  return Math.round(h / 24) + 'd ago';
+}
+const day = ms => new Date(ms).toLocaleDateString(undefined, {month:'short', day:'numeric'});
+const label = l => `${l.name}`;
+function cls(ms){ const h = (Date.now() - ms) / 3600e3; return h < 24 ? 'fresh' : h < 72 ? 'warn' : 'stale'; }
+function pl(l, id){ const p = l.players[id]; return p ? `${esc(p[0])}${p[1] ? ' (' + esc(p[1]) + ')' : ''}` : esc(id); }
+const owner = (l, rid) => (l.owners.find(o => o.rosterId === rid) || {name: 'Team ' + rid}).name;
+
+function lineups(l){
+  const rows = [...l.owners].sort((a, b) => (a.lastChange || a.trackingSince) - (b.lastChange || b.trackingSince));
+  return `<p class="note">Stalest first. Dates reflect when a snapshot first saw a change, so they're only as precise as the check schedule.</p>` +
+    rows.map(o => {
+      const t = o.lastChange || o.trackingSince;
+      const c = o.lastChange ? cls(o.lastChange) : 'stale';
+      const hist = o.history.map(h => `<div class="chg"><b>${ago(h.at)}</b> (${day(h.at)})<br>` +
+        (h.added.length || h.removed.length
+          ? h.added.map(i => `<span class="plus">+ ${pl(l, i)}</span>`).join('<br>') + (h.added.length && h.removed.length ? '<br>' : '') + h.removed.map(i => `<span class="minus">− ${pl(l, i)}</span>`).join('<br>')
+          : 'Same players, moved to different slots') + `</div>`).join('');
+      return `<div class="item ${c}"><div class="top"><div><div class="name">${esc(o.name)}</div><div class="team">${esc(o.team)}</div></div>
+        <div><div class="when">${o.lastChange ? ago(o.lastChange) : 'No change seen'}</div><div class="sub">${o.lastChange ? day(o.lastChange) : 'tracking since ' + day(o.trackingSince)}</div></div></div>
+        ${hist ? `<details><summary>Recent lineup changes</summary>${hist}</details>` : ''}</div>`;
+    }).join('');
+}
+
+function moveLines(l, t){
+  const entries = Object.entries(t.adds), drops = Object.entries(t.drops);
+  if (t.type === 'trade') {
+    return t.rosterIds.map(rid => {
+      const got = entries.filter(([, r]) => r === rid).map(([i]) => pl(l, i))
+        .concat(t.picks.filter(p => p.to === rid).map(p => `${p.season} round ${p.round} pick`));
+      return `<div><b>${esc(owner(l, rid))}</b> gets ${got.length ? got.join(', ') : 'nothing'}</div>`;
+    }).join('');
+  }
+  const rid = t.rosterIds[0];
+  return `<div><b>${esc(owner(l, rid))}</b></div>` +
+    entries.map(([i]) => `<div class="plus">+ ${pl(l, i)}</div>`).join('') +
+    drops.map(([i]) => `<div class="minus">− ${pl(l, i)}</div>`).join('');
+}
+function kind(t){
+  if (t.type === 'trade') return 'trade';
+  if (t.type === 'waiver') return 'waiver';
+  if (t.type === 'free_agent') return Object.keys(t.adds).length ? 'pickup' : 'drop';
+  return 'other';
+}
+const KL = {trade:'Trade', waiver:'Waiver', pickup:'Pickup', drop:'Drop', other:'Commish'};
+
+function moves(l){
+  const chips = ['all','trade','waiver','pickup','drop'].map(k =>
+    `<button data-f="${k}" aria-pressed="${filter === k}">${k === 'all' ? 'All' : KL[k]}</button>`).join('');
+  const list = l.transactions.filter(t => filter === 'all' || kind(t) === filter);
+  return `<div class="row" style="margin:4px 0 10px">${chips}</div>` + (list.length ? list.map(t =>
+    `<div class="item"><div class="top"><span class="badge">${KL[kind(t)]}</span><span class="team">${ago(t.created)} · ${day(t.created)}</span></div><div class="mv">${moveLines(l, t)}</div></div>`).join('')
+    : '<div class="empty">No moves match yet.</div>');
+}
+
+function render(){
+  const l = data.leagues.find(x => x.id === leagueId);
+  $('main').innerHTML = l ? (view === 'L' ? lineups(l) : moves(l)) : '<div class="empty">No leagues found.</div>';
+  $('leagues').innerHTML = data.leagues.map(x => `<button data-l="${x.id}" aria-pressed="${x.id === leagueId}">${esc(x.sport.toUpperCase())} · ${esc(label(x))}</button>`).join('');
+  $('vL').setAttribute('aria-pressed', view === 'L'); $('vM').setAttribute('aria-pressed', view === 'M');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.l) leagueId = b.dataset.l;
+  if (b.dataset.f) filter = b.dataset.f;
+  if (b.id === 'vL') view = 'L'; if (b.id === 'vM') view = 'M';
+  render();
+});
+
+fetch('data/snapshot.json?t=' + Date.now()).then(r => { if (!r.ok) throw 0; return r.json(); }).then(d => {
+  data = d; leagueId = d.leagues[0]?.id;
+  $('checked').textContent = 'checked ' + ago(d.checkedAt);
+  render();
+}).catch(() => {
+  $('main').innerHTML = '<div class="err">No snapshot yet. In GitHub, open Actions, pick Snapshot, and choose Run workflow. Then reload in a minute.</div>';
+});
+</script>
+</body>
+</
+html>
