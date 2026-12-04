@@ -1,51 +1,140 @@
-name: Snapshot
+// Takes a snapshot of every Sleeper league you commission and compares it to the last one.
+// Node 20+, no dependencies.
+import fs from 'node:fs/promises';
 
-on:
-  schedule:
-    - cron: "*/30 * * * *"
-  workflow_dispatch:
+const API = 'https://api.sleeper.app/v1';
+const DATA = 'data/snapshot.json';
+const CACHE = '.cache';
+const DAY = 24 * 3600e3;
+const now = Date.now();
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+const cfg = JSON.parse(await fs.readFile('config.json', 'utf8'));
+const readJson = async (p, d) => { try { return JSON.parse(await fs.readFile(p, 'utf8')); } catch { return d; } };
 
-concurrency:
-  group: snapshot
-  cancel-in-progress: false
+async function get(path) {
+  const r = await fetch(API + path);
+  if (!r.ok) throw new Error(`${r.status} ${path}`);
+  return r.json();
+}
 
-jobs:
-  snapshot:
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - uses: actions/cache@v4
-        with:
-          path: .cache
-          key: players-${{ github.run_id }}
-          restore-keys: players-
-      - name: Take snapshot
-        run: node scripts/snapshot.mjs
-      - name: Save snapshot to repo
-        run: |
-          git config user.name "snapshot-bot"
-          git config user.email "snapshot-bot@users.noreply.github.com"
-          git add data
-          git diff --cached --quiet || (git commit -m "snapshot $(date -u +%FT%TZ)" && git push)
-      - name: Build site
-        run: |
-          mkdir _site
-          cp index.html _site/
-          cp -r data _site/
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-      - id: deploy
-        uses: actions/deploy-pages@v4
-          
+// Sleeper asks apps to download the full player list at most once a day.
+async function loadPlayers(sport) {
+  const file = `${CACHE}/players-${sport}.json`;
+  let cached = await readJson(file, null);
+  if (!cached || now - cached.fetchedAt > DAY) {
+    try {
+      const all = await get(`/players/${sport}`);
+      const slim = {};
+      for (const [id, p] of Object.entries(all)) {
+        const name = p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || id;
+        slim[id] = [name, p.position || '', p.team || ''];
+      }
+      cached = { fetchedAt: now, players: slim };
+      await fs.mkdir(CACHE, { recursive: true });
+      await fs.writeFile(file, JSON.stringify(cached));
+    } catch (e) {
+      console.warn(`Player list for ${sport} failed: ${e.message}`);
+      cached = cached || { players: {} };
+    }
+  }
+  return cached.players;
+}
+
+const prev = await readJson(DATA, { leagues: [] });
+const prevLeagues = new Map(prev.leagues.map(l => [l.id, l]));
+
+const user = await get(`/user/${cfg.username}`);
+if (!user || !user.user_id) throw new Error(`Sleeper user "${cfg.username}" not found`);
+
+const leaguesOut = [];
+
+for (const sport of cfg.sports) {
+  let state, leagues, players;
+  try {
+    state = await get(`/state/${sport}`);
+    const season = state.league_season || state.season;
+    leagues = (await get(`/user/${user.user_id}/leagues/${sport}/${season}`)) || [];
+    players = await loadPlayers(sport);
+    state.seasonUsed = season;
+  } catch (e) {
+    console.warn(`Skipping ${sport}: ${e.message}`);
+    for (const l of prev.leagues) if (l.sport === sport) leaguesOut.push(l);
+    continue;
+  }
+  const week = Math.max(1, Number(state.week) || 1);
+
+  for (const lg of leagues) {
+    const old = prevLeagues.get(lg.league_id);
+    try {
+      const users = await get(`/league/${lg.league_id}/users`);
+      const me = users.find(u => u.user_id === user.user_id);
+      if (cfg.commissionerOnly && !(me && me.is_owner)) continue;
+      const rosters = await get(`/league/${lg.league_id}/rosters`);
+      const userMap = new Map(users.map(u => [u.user_id, u]));
+      const oldOwners = new Map((old?.owners || []).map(o => [o.rosterId, o]));
+
+      const owners = rosters.map(r => {
+        const u = userMap.get(r.owner_id);
+        const starters = (r.starters || []).filter(s => s && s !== '0');
+        const o = oldOwners.get(r.roster_id);
+        const rec = {
+          rosterId: r.roster_id,
+          name: u?.display_name || 'Unassigned',
+          team: u?.metadata?.team_name || '',
+          starters,
+          trackingSince: o?.trackingSince || now,
+          lastChange: o?.lastChange || null,
+          history: o?.history || [],
+        };
+        if (o && JSON.stringify(o.starters) !== JSON.stringify(starters)) {
+          const added = starters.filter(x => !o.starters.includes(x));
+          const removed = o.starters.filter(x => !starters.includes(x));
+          rec.lastChange = now;
+          rec.history = [{ at: now, added, removed }, ...rec.history].slice(0, 10);
+        }
+        return rec;
+      });
+
+      // Transactions: re-read the last few weeks, merge with what we already stored.
+      const txMap = new Map((old?.transactions || []).map(t => [t.id, t]));
+      for (let round = Math.max(1, week - 3); round <= week; round++) {
+        const list = (await get(`/league/${lg.league_id}/transactions/${round}`)) || [];
+        for (const t of list) {
+          if (t.status !== 'complete') continue;
+          txMap.set(t.transaction_id, {
+            id: t.transaction_id,
+            type: t.type,
+            created: t.created,
+            rosterIds: t.roster_ids || [],
+            adds: t.adds || {},
+            drops: t.drops || {},
+            picks: (t.draft_picks || []).map(p => ({ season: p.season, round: p.round, orig: p.roster_id, to: p.owner_id })),
+          });
+        }
+      }
+      const transactions = [...txMap.values()]
+        .filter(t => now - t.created < 90 * DAY)
+        .sort((a, b) => b.created - a.created)
+        .slice(0, 300);
+
+      // Only ship names for players we actually mention.
+      const ids = new Set();
+      owners.forEach(o => { o.starters.forEach(i => ids.add(i)); o.history.forEach(h => [...h.added, ...h.removed].forEach(i => ids.add(i))); });
+      transactions.forEach(t => { Object.keys(t.adds).forEach(i => ids.add(i)); Object.keys(t.drops).forEach(i => ids.add(i)); });
+      const names = {};
+      ids.forEach(i => { names[i] = players[i] || [i, '', '']; });
+
+      leaguesOut.push({
+        id: lg.league_id, name: lg.name, sport, season: state.seasonUsed, week,
+        owners, transactions, players: names,
+      });
+    } catch (e) {
+      console.warn(`League ${lg.name} failed: ${e.message}`);
+      if (old) leaguesOut.push(old);
+    }
+  }
+}
+
+await fs.mkdir('data', { recursive: true });
+await fs.writeFile(DATA, JSON.stringify({ checkedAt: now, username: cfg.username, leagues: leaguesOut }));
+console.log(`Saved ${leaguesOut.length} leagues`);
