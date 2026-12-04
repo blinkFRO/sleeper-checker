@@ -40,6 +40,11 @@ details summary::-webkit-details-marker{display:none}
 .mv{margin-top:6px;font-size:15px}
 .empty{text-align:center;color:var(--mute);padding:40px 10px}
 .err{background:var(--panel);border:1px solid var(--stale);border-radius:8px;padding:14px;margin:14px}
+.idle{background:var(--panel);border:1px solid var(--stale);border-radius:8px;padding:10px 12px;margin:8px 0 12px}
+.idle h2{margin:0 0 4px;font-size:17px;color:var(--stale)}
+.idle div{font-size:15px;display:flex;justify-content:space-between;gap:10px}
+.cnt{background:var(--stale);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:12px}
+.ok{color:var(--fresh);font-size:14px;margin:8px 2px 12px}
 </style>
 </head>
 <body>
@@ -68,6 +73,23 @@ const day = ms => new Date(ms).toLocaleDateString(undefined, {month:'short', day
 const label = l => `${l.name}`;
 function cls(ms){ const h = (Date.now() - ms) / 3600e3; return h < 24 ? 'fresh' : h < 72 ? 'warn' : 'stale'; }
 function pl(l, id){ const p = l.players[id]; return p ? `${esc(p[0])}${p[1] ? ' (' + esc(p[1]) + ')' : ''}` : esc(id); }
+const IDLE_H = 48;
+function lastActive(l, o){
+  const tx = l.transactions.filter(t => t.rosterIds.includes(o.rosterId)).map(t => t.created);
+  return Math.max(o.lastChange || 0, o.trackingSince, ...tx);
+}
+function idle(l){
+  return l.owners.map(o => ({o, t: lastActive(l, o)}))
+    .filter(x => (Date.now() - x.t) / 3600e3 > IDLE_H)
+    .sort((a, b) => a.t - b.t);
+}
+function banner(l){
+  const x = idle(l);
+  if (!x.length) return `<div class="ok">Nobody inactive for ${IDLE_H}+ hours.</div>`;
+  return `<div class="idle"><h2>Inactive ${IDLE_H}+ hours (${x.length})</h2>` +
+    x.map(({o, t}) => `<div><span>${esc(o.name)}</span><b>${ago(t)}</b></div>`).join('') +
+    `<p class="note" style="margin:6px 0 0">Counts lineup changes and roster moves.</p></div>`;
+}
 const owner = (l, rid) => (l.owners.find(o => o.rosterId === rid) || {name: 'Team ' + rid}).name;
 
 function lineups(l){
@@ -119,8 +141,8 @@ function moves(l){
 
 function render(){
   const l = data.leagues.find(x => x.id === leagueId);
-  $('main').innerHTML = l ? (view === 'L' ? lineups(l) : moves(l)) : '<div class="empty">No leagues found.</div>';
-  $('leagues').innerHTML = data.leagues.map(x => `<button data-l="${x.id}" aria-pressed="${x.id === leagueId}">${esc(x.sport.toUpperCase())} · ${esc(label(x))}</button>`).join('');
+  $('main').innerHTML = l ? banner(l) + (view === 'L' ? lineups(l) : moves(l)) : '<div class="empty">No leagues found.</div>';
+  $('leagues').innerHTML = data.leagues.map(x => `<button data-l="${x.id}" aria-pressed="${x.id === leagueId}">${esc(x.sport.toUpperCase())} · ${esc(label(x))}${idle(x).length ? `<span class="cnt">${idle(x).length}</span>` : ''}</button>`).join('');
   $('vL').setAttribute('aria-pressed', view === 'L'); $('vM').setAttribute('aria-pressed', view === 'M');
 }
 document.addEventListener('click', e => {
@@ -140,5 +162,4 @@ fetch('data/snapshot.json?t=' + Date.now()).then(r => { if (!r.ok) throw 0; retu
 });
 </script>
 </body>
-</
-html>
+</html>
