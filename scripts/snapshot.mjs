@@ -100,7 +100,6 @@ const user = await get(`/user/${cfg.username}`);
 if (!user || !user.user_id) throw new Error(`Sleeper user "${cfg.username}" not found`);
 
 const leaguesOut = [];
-const debug = []; // temporary: raw basketball matchup data to compare against the Sleeper app
 const trending = {};
 
 for (const sport of cfg.sports) {
@@ -184,7 +183,7 @@ for (const sport of cfg.sports) {
 
       // Transactions and activity tallies. The first run of a season reads every week so far;
       // later runs re-read only the last few weeks and keep older weeks as they were.
-      const backfill = !old?.activity || old.activity.season !== state.seasonUsed || old.activity.v !== 2;
+      const backfill = !old?.activity || old.activity.season !== state.seasonUsed || old.activity.v !== 3;
       const txMap = new Map((old?.transactions || []).map(t => [t.id, t]));
       const actWeeks = backfill ? {} : { ...old.activity.weeks };
       // Last add / drop / trade per team, kept across runs so old moves aren't forgotten.
@@ -227,12 +226,12 @@ for (const sport of cfg.sports) {
         .sort((a, b) => b.created - a.created)
         .slice(0, 300);
 
-      // Scoreboard: every week so far on the first run, then the last two weeks each run.
+      // Scoreboard: every week so far on the first run, then the last four weeks each run (catches late score changes).
       const sbMap = new Map(backfill ? [] : (old.scoreboard || []).map(x => [x.week, x]));
-      for (let w = backfill ? 1 : Math.max(1, lw - 1); w <= lw; w++) {
+      // Basketball scores are skipped: Sleeper's data doesn't add up game-by-game locked lineups the way the app does.
+      for (let w = backfill ? 1 : Math.max(1, lw - 3); sport !== 'nba' && w <= lw; w++) {
         try {
           const ms = (await get(`/league/${lg.league_id}/matchups/${w}`)) || [];
-          if (sport === 'nba' && w >= lw - 1) debug.push({ league: lg.name, week: w, settings: lg.settings, scoring: lg.scoring_settings, matchups: ms });
           const groups = new Map();
           for (const m of ms) {
             if (m.matchup_id == null) continue;
@@ -242,7 +241,7 @@ for (const sport of cfg.sports) {
           sbMap.set(w, { week: w, games: [...groups.values()] });
         } catch (e) { console.warn(`Matchups ${lg.name} week ${w}: ${e.message}`); }
       }
-      const scoreboard = [...sbMap.values()].sort((a, b) => b.week - a.week);
+      const scoreboard = sport === 'nba' ? [] : [...sbMap.values()].sort((a, b) => b.week - a.week);
 
       // Only ship names for players we actually mention.
       const ids = new Set();
@@ -253,7 +252,7 @@ for (const sport of cfg.sports) {
 
       leaguesOut.push({
         id: lg.league_id, name: lg.name, sport, season: state.seasonUsed, week: lw,
-        owners, transactions, scoreboard, activity: { season: state.seasonUsed, v: 2, weeks: actWeeks }, players: names,
+        owners, transactions, scoreboard, activity: { season: state.seasonUsed, v: 3, weeks: actWeeks }, players: names,
       });
     } catch (e) {
       console.warn(`League ${lg.name} failed: ${e.message}`);
@@ -263,6 +262,6 @@ for (const sport of cfg.sports) {
 }
 
 await fs.mkdir('data', { recursive: true });
-await fs.writeFile('data/debug.json', JSON.stringify(debug));
+await fs.rm('data/debug.json', { force: true }); // remove the temporary debug file
 await fs.writeFile(DATA, JSON.stringify({ checkedAt: now, username: cfg.username, leagues: leaguesOut, trending }));
 console.log(`Saved ${leaguesOut.length} leagues`);
