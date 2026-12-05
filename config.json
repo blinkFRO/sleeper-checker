@@ -1,6 +1,6 @@
 {
   "username": "blinkFRO",
   "sports": ["nfl", "nba"],
-  "commissionerOnly": true,
+  "commissionerOnly": false,
   "excludeLeagues": ["dead league"]
 }
