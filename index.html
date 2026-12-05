@@ -155,6 +155,7 @@ function histHtml(l, h){
 }
 
 /* ---------- lineups ---------- */
+const lm = ts => ts ? ago(ts) : 'none';
 function lineups(l){
   const rows = l.owners.filter(o => !o.eliminated).sort((a, b) => (a.lastChange || a.trackingSince) - (b.lastChange || b.trackingSince));
   const gone = l.owners.length - rows.length;
@@ -164,6 +165,7 @@ function lineups(l){
       const hist = o.history.map(x => histHtml(l, x)).join('');
       return `<div class="item ${c}"><div class="top"><div><div class="name">${esc(o.name)}</div><div class="team">${esc(o.team)}</div></div>
         <div><div class="when">${o.lastChange ? ago(o.lastChange) : 'No change seen'}</div><div class="sub">${o.lastChange ? day(o.lastChange) : 'tracking since ' + day(o.trackingSince)}</div></div></div>
+        <div class="team" style="margin-top:6px">Last add ${lm(o.lastAdd)} · drop ${lm(o.lastDrop)} · trade ${lm(o.lastTrade)}</div>
         ${hist ? `<details><summary>Recent lineup changes</summary>${hist}</details>` : ''}</div>`;
     }).join('');
 }
