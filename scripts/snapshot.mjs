@@ -125,6 +125,7 @@ for (const sport of cfg.sports) {
 
   for (const lg of leagues) {
     const old = prevLeagues.get(lg.league_id);
+    const lw = week;
     if ((cfg.excludeLeagues || []).some(n => lg.name.toLowerCase().includes(n.toLowerCase()))) continue;
     try {
       const users = await get(`/league/${lg.league_id}/users`);
@@ -182,14 +183,14 @@ for (const sport of cfg.sports) {
 
       // Transactions and activity tallies. The first run of a season reads every week so far;
       // later runs re-read only the last few weeks and keep older weeks as they were.
-      const backfill = !old?.activity || old.activity.season !== state.seasonUsed;
+      const backfill = !old?.activity || old.activity.season !== state.seasonUsed || old.activity.v !== 2;
       const txMap = new Map((old?.transactions || []).map(t => [t.id, t]));
       const actWeeks = backfill ? {} : { ...old.activity.weeks };
       // Last add / drop / trade per team, kept across runs so old moves aren't forgotten.
       const lastOf = {};
       (old?.owners || []).forEach(o => { lastOf[o.rosterId] = { add: o.lastAdd || 0, drop: o.lastDrop || 0, trade: o.lastTrade || 0 }; });
       const bump = (rid, k, ts) => { const x = (lastOf[rid] ||= { add: 0, drop: 0, trade: 0 }); x[k] = Math.max(x[k], ts); };
-      for (let round = backfill ? 0 : Math.max(0, week - 3); round <= week; round++) {
+      for (let round = backfill ? 0 : Math.max(0, lw - 3); round <= lw; round++) {
         let list = [];
         try { list = (await get(`/league/${lg.league_id}/transactions/${round}`)) || []; }
         catch (e) { if (round > 0) console.warn(`Transactions ${lg.name} round ${round}: ${e.message}`); }
@@ -227,7 +228,7 @@ for (const sport of cfg.sports) {
 
       // Scoreboard: every week so far on the first run, then the last two weeks each run.
       const sbMap = new Map(backfill ? [] : (old.scoreboard || []).map(x => [x.week, x]));
-      for (let w = backfill ? 1 : Math.max(1, week - 1); w <= week; w++) {
+      for (let w = backfill ? 1 : Math.max(1, lw - 1); w <= lw; w++) {
         try {
           const ms = (await get(`/league/${lg.league_id}/matchups/${w}`)) || [];
           const groups = new Map();
@@ -249,8 +250,8 @@ for (const sport of cfg.sports) {
       ids.forEach(i => { names[i] = players[i] || [i, '', '']; });
 
       leaguesOut.push({
-        id: lg.league_id, name: lg.name, sport, season: state.seasonUsed, week,
-        owners, transactions, scoreboard, activity: { season: state.seasonUsed, weeks: actWeeks }, players: names,
+        id: lg.league_id, name: lg.name, sport, season: state.seasonUsed, week: lw,
+        owners, transactions, scoreboard, activity: { season: state.seasonUsed, v: 2, weeks: actWeeks }, players: names,
       });
     } catch (e) {
       console.warn(`League ${lg.name} failed: ${e.message}`);
