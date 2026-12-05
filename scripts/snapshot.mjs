@@ -100,6 +100,7 @@ const user = await get(`/user/${cfg.username}`);
 if (!user || !user.user_id) throw new Error(`Sleeper user "${cfg.username}" not found`);
 
 const leaguesOut = [];
+const debug = []; // temporary: raw basketball matchup data to compare against the Sleeper app
 const trending = {};
 
 for (const sport of cfg.sports) {
@@ -231,6 +232,7 @@ for (const sport of cfg.sports) {
       for (let w = backfill ? 1 : Math.max(1, lw - 1); w <= lw; w++) {
         try {
           const ms = (await get(`/league/${lg.league_id}/matchups/${w}`)) || [];
+          if (sport === 'nba' && w >= lw - 1) debug.push({ league: lg.name, week: w, settings: lg.settings, scoring: lg.scoring_settings, matchups: ms });
           const groups = new Map();
           for (const m of ms) {
             if (m.matchup_id == null) continue;
@@ -261,5 +263,6 @@ for (const sport of cfg.sports) {
 }
 
 await fs.mkdir('data', { recursive: true });
+await fs.writeFile('data/debug.json', JSON.stringify(debug));
 await fs.writeFile(DATA, JSON.stringify({ checkedAt: now, username: cfg.username, leagues: leaguesOut, trending }));
 console.log(`Saved ${leaguesOut.length} leagues`);
