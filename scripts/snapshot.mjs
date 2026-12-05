@@ -111,7 +111,7 @@ for (const sport of cfg.sports) {
 
       const slots = (lg.roster_positions || []).filter(p => !['BN', 'IR', 'TAXI'].includes(p));
       // Chopped leagues: teams with a completely empty lineup are treated as eliminated.
-      const chopped = (cfg.choppedLeagues || ['chop']).some(n => lg.name.toLowerCase().includes(n.toLowerCase()));
+      const chopped = (cfg.choppedLeagues || ['heads']).some(n => lg.name.toLowerCase().includes(n.toLowerCase()));
       const owners = rosters.map(r => {
         const u = userMap.get(r.owner_id);
         const raw = r.starters || [];
