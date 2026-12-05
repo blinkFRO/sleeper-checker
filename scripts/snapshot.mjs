@@ -130,7 +130,8 @@ for (const sport of cfg.sports) {
     try {
       const users = await get(`/league/${lg.league_id}/users`);
       const me = users.find(u => u.user_id === user.user_id);
-      if (cfg.commissionerOnly && !(me && me.is_owner)) continue;
+      const commish = !!(me && me.is_owner);
+      if (cfg.commissionerOnly && !commish) continue;
       const rosters = await get(`/league/${lg.league_id}/rosters`);
       const userMap = new Map(users.map(u => [u.user_id, u]));
       const oldOwners = new Map((old?.owners || []).map(o => [o.rosterId, o]));
@@ -251,7 +252,7 @@ for (const sport of cfg.sports) {
       ids.forEach(i => { names[i] = players[i] || [i, '', '']; });
 
       leaguesOut.push({
-        id: lg.league_id, name: lg.name, sport, season: state.seasonUsed, week: lw,
+        id: lg.league_id, name: lg.name, commish, sport, season: state.seasonUsed, week: lw,
         owners, transactions, scoreboard, activity: { season: state.seasonUsed, v: 3, weeks: actWeeks }, players: names,
       });
     } catch (e) {
