@@ -37,7 +37,13 @@ jobs:
           git config user.name "snapshot-bot"
           git config user.email "snapshot-bot@users.noreply.github.com"
           git add data
-          git diff --cached --quiet || (git commit -m "snapshot $(date -u +%FT%TZ)" && git push)
+          if ! git diff --cached --quiet; then
+            git commit -m "snapshot $(date -u +%FT%TZ)"
+            for i in 1 2 3; do
+              git pull --rebase -X theirs origin main && git push && break
+              sleep 5
+            done
+          fi
       - name: Build site
         run: |
           mkdir _site
@@ -48,4 +54,3 @@ jobs:
           path: _site
       - id: deploy
         uses: actions/deploy-pages@v4
-        
