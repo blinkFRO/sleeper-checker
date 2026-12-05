@@ -158,16 +158,24 @@ for (const sport of cfg.sports) {
           name: u?.display_name || 'Unassigned',
           team: u?.metadata?.team_name || '',
           starters,
+          raw,
           issues: eliminated ? [] : issues,
           trackingSince: o?.trackingSince || now,
           lastChange: o?.lastChange || null,
           history: o?.history || [],
         };
-        if (o && JSON.stringify(o.starters) !== JSON.stringify(starters)) {
-          const added = starters.filter(x => !o.starters.includes(x));
-          const removed = o.starters.filter(x => !starters.includes(x));
+        // Compare slot by slot (needs the raw lineup saved by this version; older records just save it).
+        if (o && o.raw && JSON.stringify(o.raw) !== JSON.stringify(raw)) {
+          const before = o.raw.filter(x => x && x !== '0');
+          const added = starters.filter(x => !before.includes(x));
+          const removed = before.filter(x => !starters.includes(x));
+          const moves = [];
+          raw.forEach((pid, i) => {
+            const was = o.raw[i] || '0', is = pid || '0';
+            if (was !== is) moves.push({ s: slots[i] || 'Slot', from: was, to: is });
+          });
           rec.lastChange = now;
-          rec.history = [{ at: now, added, removed }, ...rec.history].slice(0, 10);
+          rec.history = [{ at: now, added, removed, moves }, ...rec.history].slice(0, 10);
         }
         return rec;
       });
@@ -219,7 +227,7 @@ for (const sport of cfg.sports) {
 
       // Only ship names for players we actually mention.
       const ids = new Set();
-      owners.forEach(o => { o.starters.forEach(i => ids.add(i)); o.history.forEach(h => [...h.added, ...h.removed].forEach(i => ids.add(i))); });
+      owners.forEach(o => { o.starters.forEach(i => ids.add(i)); o.history.forEach(h => [...h.added, ...h.removed, ...(h.moves || []).flatMap(m => [m.from, m.to])].forEach(i => { if (i && i !== '0') ids.add(i); })); });
       transactions.forEach(t => { Object.keys(t.adds).forEach(i => ids.add(i)); Object.keys(t.drops).forEach(i => ids.add(i)); });
       const names = {};
       ids.forEach(i => { names[i] = players[i] || [i, '', '']; });
