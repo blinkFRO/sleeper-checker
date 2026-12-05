@@ -142,6 +142,18 @@ function nudgeText(l, rid, k){
            : `${n}, your lineup in ${l.name} has problems: ${probs}. Please fix it before lock.`;
 }
 
+function histHtml(l, h){
+  const pp = i => (!i || i === '0') ? 'empty' : pl(l, i);
+  const head = `<b>${ago(h.at)}</b> (${day(h.at)})`;
+  if (h.moves && h.moves.length) {
+    const kindTxt = h.added.length || h.removed.length ? 'Lineup changed' : 'Players swapped slots';
+    return `<div class="chg">${head} · ${kindTxt}` + h.moves.map(m => `<div>${esc(m.s)}: ${pp(m.from)} → <b>${pp(m.to)}</b></div>`).join('') + `</div>`;
+  }
+  return `<div class="chg">${head}<br>` + (h.added.length || h.removed.length
+    ? h.added.map(i => `<span class="plus">+ ${pl(l, i)}</span>`).join('<br>') + (h.added.length && h.removed.length ? '<br>' : '') + h.removed.map(i => `<span class="minus">− ${pl(l, i)}</span>`).join('<br>')
+    : 'Same players, different slots (details weren\'t saved)') + `</div>`;
+}
+
 /* ---------- lineups ---------- */
 function lineups(l){
   const rows = l.owners.filter(o => !o.eliminated).sort((a, b) => (a.lastChange || a.trackingSince) - (b.lastChange || b.trackingSince));
@@ -149,10 +161,7 @@ function lineups(l){
   return `<p class="note">Stalest first. Dates reflect when a snapshot first saw a change, so they're only as precise as the check schedule.${gone ? ` ${gone} eliminated team${gone > 1 ? 's' : ''} hidden.` : ''}</p>` +
     rows.map(o => {
       const c = o.lastChange ? cls(o.lastChange) : 'stale';
-      const hist = o.history.map(h => `<div class="chg"><b>${ago(h.at)}</b> (${day(h.at)})<br>` +
-        (h.added.length || h.removed.length
-          ? h.added.map(i => `<span class="plus">+ ${pl(l, i)}</span>`).join('<br>') + (h.added.length && h.removed.length ? '<br>' : '') + h.removed.map(i => `<span class="minus">− ${pl(l, i)}</span>`).join('<br>')
-          : 'Same players, moved to different slots') + `</div>`).join('');
+      const hist = o.history.map(x => histHtml(l, x)).join('');
       return `<div class="item ${c}"><div class="top"><div><div class="name">${esc(o.name)}</div><div class="team">${esc(o.team)}</div></div>
         <div><div class="when">${o.lastChange ? ago(o.lastChange) : 'No change seen'}</div><div class="sub">${o.lastChange ? day(o.lastChange) : 'tracking since ' + day(o.trackingSince)}</div></div></div>
         ${hist ? `<details><summary>Recent lineup changes</summary>${hist}</details>` : ''}</div>`;
