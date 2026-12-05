@@ -68,6 +68,31 @@ async function loadTrending(sport) {
   return out;
 }
 
+// Counts one action per trade (for each team), per add, and per standalone drop.
+// A drop made together with an add is one transaction, so it counts once. A separate drop
+// within 10 minutes of an add-only move by the same team is merged into that add.
+function tally(done) {
+  const out = {}, ao = {}, pd = {};
+  const row = rid => (out[rid] ||= [0, 0, 0]); // trades, adds, drops
+  for (const t of done) {
+    const ids = t.roster_ids || [];
+    if (t.type === 'trade') { ids.forEach(r => row(r)[0]++); continue; }
+    if (t.type === 'commissioner' || ids[0] == null) continue;
+    const rid = ids[0];
+    const hasAdd = t.adds && Object.keys(t.adds).length, hasDrop = t.drops && Object.keys(t.drops).length;
+    if (hasAdd) { row(rid)[1]++; if (!hasDrop) (ao[rid] ||= []).push(t.created); }
+    else if (hasDrop) (pd[rid] ||= []).push(t.created);
+  }
+  for (const [rid, times] of Object.entries(pd)) {
+    const pool = [...(ao[rid] || [])];
+    for (const d of times) {
+      const i = pool.findIndex(a => Math.abs(a - d) <= 10 * 60e3);
+      if (i >= 0) pool.splice(i, 1); else row(rid)[2]++;
+    }
+  }
+  return out;
+}
+
 const prev = await readJson(DATA, { leagues: [] });
 const prevLeagues = new Map(prev.leagues.map(l => [l.id, l]));
 
@@ -111,7 +136,7 @@ for (const sport of cfg.sports) {
 
       const slots = (lg.roster_positions || []).filter(p => !['BN', 'IR', 'TAXI'].includes(p));
       // Chopped leagues: teams with a completely empty lineup are treated as eliminated.
-      const chopped = (cfg.choppedLeagues || ['heads']).some(n => lg.name.toLowerCase().includes(n.toLowerCase()));
+      const chopped = (cfg.choppedLeagues || ['chop']).some(n => lg.name.toLowerCase().includes(n.toLowerCase()));
       const owners = rosters.map(r => {
         const u = userMap.get(r.owner_id);
         const raw = r.starters || [];
@@ -147,32 +172,38 @@ for (const sport of cfg.sports) {
         return rec;
       });
 
-      // Transactions: re-read the last few weeks, merge with what we already stored.
+      // Transactions and activity tallies. The first run of a season reads every week so far;
+      // later runs re-read only the last few weeks and keep older weeks as they were.
+      const backfill = !old?.activity || old.activity.season !== state.seasonUsed;
       const txMap = new Map((old?.transactions || []).map(t => [t.id, t]));
-      for (let round = Math.max(1, week - 3); round <= week; round++) {
-        const list = (await get(`/league/${lg.league_id}/transactions/${round}`)) || [];
-        for (const t of list) {
-          if (t.status !== 'complete') continue;
+      const actWeeks = backfill ? {} : { ...old.activity.weeks };
+      for (let round = backfill ? 0 : Math.max(0, week - 3); round <= week; round++) {
+        let list = [];
+        try { list = (await get(`/league/${lg.league_id}/transactions/${round}`)) || []; }
+        catch (e) { if (round > 0) console.warn(`Transactions ${lg.name} round ${round}: ${e.message}`); }
+        const done = list.filter(t => t.status === 'complete');
+        for (const t of done) {
           txMap.set(t.transaction_id, {
             id: t.transaction_id,
             type: t.type,
             created: t.created,
+            w: round,
             rosterIds: t.roster_ids || [],
             adds: t.adds || {},
             drops: t.drops || {},
             picks: (t.draft_picks || []).map(p => ({ season: p.season, round: p.round, orig: p.roster_id, to: p.owner_id })),
           });
         }
+        actWeeks[round] = tally(done);
       }
       const transactions = [...txMap.values()]
         .filter(t => now - t.created < 90 * DAY)
         .sort((a, b) => b.created - a.created)
         .slice(0, 300);
 
-      // Scoreboard: this week and last week.
-      const scoreboard = [];
-      for (const w of [week, week - 1]) {
-        if (w < 1) continue;
+      // Scoreboard: every week so far on the first run, then the last two weeks each run.
+      const sbMap = new Map(backfill ? [] : (old.scoreboard || []).map(x => [x.week, x]));
+      for (let w = backfill ? 1 : Math.max(1, week - 1); w <= week; w++) {
         try {
           const ms = (await get(`/league/${lg.league_id}/matchups/${w}`)) || [];
           const groups = new Map();
@@ -181,9 +212,10 @@ for (const sport of cfg.sports) {
             if (!groups.has(m.matchup_id)) groups.set(m.matchup_id, []);
             groups.get(m.matchup_id).push({ r: m.roster_id, p: Math.round((m.points || 0) * 100) / 100 });
           }
-          scoreboard.push({ week: w, games: [...groups.values()] });
+          sbMap.set(w, { week: w, games: [...groups.values()] });
         } catch (e) { console.warn(`Matchups ${lg.name} week ${w}: ${e.message}`); }
       }
+      const scoreboard = [...sbMap.values()].sort((a, b) => b.week - a.week);
 
       // Only ship names for players we actually mention.
       const ids = new Set();
@@ -194,7 +226,7 @@ for (const sport of cfg.sports) {
 
       leaguesOut.push({
         id: lg.league_id, name: lg.name, sport, season: state.seasonUsed, week,
-        owners, transactions, scoreboard, players: names,
+        owners, transactions, scoreboard, activity: { season: state.seasonUsed, weeks: actWeeks }, players: names,
       });
     } catch (e) {
       console.warn(`League ${lg.name} failed: ${e.message}`);
