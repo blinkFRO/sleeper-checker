@@ -136,7 +136,7 @@ for (const sport of cfg.sports) {
 
       const slots = (lg.roster_positions || []).filter(p => !['BN', 'IR', 'TAXI'].includes(p));
       // Chopped leagues: teams with a completely empty lineup are treated as eliminated.
-      const chopped = (cfg.choppedLeagues || ['heads']).some(n => lg.name.toLowerCase().includes(n.toLowerCase()));
+      const chopped = (cfg.choppedLeagues || ['chop', 'heads']).some(n => lg.name.toLowerCase().includes(n.toLowerCase()));
       const owners = rosters.map(r => {
         const u = userMap.get(r.owner_id);
         const raw = r.starters || [];
@@ -185,6 +185,10 @@ for (const sport of cfg.sports) {
       const backfill = !old?.activity || old.activity.season !== state.seasonUsed;
       const txMap = new Map((old?.transactions || []).map(t => [t.id, t]));
       const actWeeks = backfill ? {} : { ...old.activity.weeks };
+      // Last add / drop / trade per team, kept across runs so old moves aren't forgotten.
+      const lastOf = {};
+      (old?.owners || []).forEach(o => { lastOf[o.rosterId] = { add: o.lastAdd || 0, drop: o.lastDrop || 0, trade: o.lastTrade || 0 }; });
+      const bump = (rid, k, ts) => { const x = (lastOf[rid] ||= { add: 0, drop: 0, trade: 0 }); x[k] = Math.max(x[k], ts); };
       for (let round = backfill ? 0 : Math.max(0, week - 3); round <= week; round++) {
         let list = [];
         try { list = (await get(`/league/${lg.league_id}/transactions/${round}`)) || []; }
@@ -203,7 +207,19 @@ for (const sport of cfg.sports) {
           });
         }
         actWeeks[round] = tally(done);
+        for (const t of done) {
+          const ids = t.roster_ids || [];
+          if (t.type === 'trade') ids.forEach(r => bump(r, 'trade', t.created));
+          else if (t.type !== 'commissioner' && ids[0] != null) {
+            if (t.adds && Object.keys(t.adds).length) bump(ids[0], 'add', t.created);
+            if (t.drops && Object.keys(t.drops).length) bump(ids[0], 'drop', t.created);
+          }
+        }
       }
+      owners.forEach(o => {
+        const x = lastOf[o.rosterId] || {};
+        o.lastAdd = x.add || null; o.lastDrop = x.drop || null; o.lastTrade = x.trade || null;
+      });
       const transactions = [...txMap.values()]
         .filter(t => now - t.created < 90 * DAY)
         .sort((a, b) => b.created - a.created)
