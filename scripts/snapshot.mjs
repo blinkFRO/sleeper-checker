@@ -110,6 +110,8 @@ for (const sport of cfg.sports) {
       const oldOwners = new Map((old?.owners || []).map(o => [o.rosterId, o]));
 
       const slots = (lg.roster_positions || []).filter(p => !['BN', 'IR', 'TAXI'].includes(p));
+      // Chopped leagues: teams with a completely empty lineup are treated as eliminated.
+      const chopped = (cfg.choppedLeagues || ['chop']).some(n => lg.name.toLowerCase().includes(n.toLowerCase()));
       const owners = rosters.map(r => {
         const u = userMap.get(r.owner_id);
         const raw = r.starters || [];
@@ -124,12 +126,14 @@ for (const sport of cfg.sports) {
           else if (p[3] === 'Questionable') issues.push({ k: 'q', slot, pid });
         });
         const o = oldOwners.get(r.roster_id);
+        const eliminated = chopped && raw.length > 0 && raw.every(p => !p || p === '0');
         const rec = {
           rosterId: r.roster_id,
+          eliminated,
           name: u?.display_name || 'Unassigned',
           team: u?.metadata?.team_name || '',
           starters,
-          issues,
+          issues: eliminated ? [] : issues,
           trackingSince: o?.trackingSince || now,
           lastChange: o?.lastChange || null,
           history: o?.history || [],
