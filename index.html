@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>League Watch</title>
+<script>window.addEventListener('error',function(e){var m=document.getElementById('main');if(m)m.innerHTML='<div class="err">Page error: '+String(e.message).replace(/</g,'&lt;')+'</div>'})</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -299,5 +300,11 @@ fetch('data/snapshot.json?t=' + Date.now()).then(r => { if (!r.ok) throw 0; retu
   data = d; leagueId = d.leagues[0]?.id;
   $('checked').textContent = 'checked ' + ago(d.checkedAt);
   render();
-}).catch(() => {
-  $('main').innerHTML = '<div class="err">No snapshot yet. In GitHub, open Actions, pick Sn
+}).catch(e => {
+  $('main').innerHTML = e === 0
+    ? '<div class="err">No snapshot yet. In GitHub, open Actions, pick Snapshot, and choose Run workflow. Then reload in a minute.</div>'
+    : '<div class="err">Page error: ' + esc((e && e.message) || e) + '</div>';
+});
+</script>
+</body>
+</html>
