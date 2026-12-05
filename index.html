@@ -45,6 +45,7 @@ details summary::-webkit-details-marker{display:none}
 .idle{background:var(--panel);border:1px solid var(--stale);border-radius:8px;padding:10px 12px;margin:8px 0 12px}
 .idle h2{margin:0 0 4px;font-size:17px;color:var(--stale)}
 .idle .r{font-size:15px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:4px}
+.grp{font:600 12px Barlow,sans-serif;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;margin:2px 2px 3px}
 .cnt{background:var(--stale);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:12px}
 .cnt.amb{background:var(--warn);color:#000}
 .ok{color:var(--fresh);font-size:14px;margin:8px 2px 12px}
@@ -67,7 +68,7 @@ details summary::-webkit-details-marker{display:none}
 <body>
 <header>
   <h1>League Watch <span><small id="checked"></small><button id="tone" class="mini"></button></span></h1>
-  <div class="row" id="leagues" role="group" aria-label="Leagues"></div>
+  <div id="leagues" role="group" aria-label="Leagues"></div>
   <div class="seg" role="group" aria-label="View">
     <button id="vL" aria-pressed="true">Lineups</button>
     <button id="vM" aria-pressed="false">Moves</button>
@@ -119,14 +120,14 @@ function banner(l){
   const x = idle(l);
   if (!x.length) return `<div class="ok">Nobody inactive for ${IDLE_H}+ hours.</div>`;
   return `<div class="idle"><h2>Inactive ${IDLE_H}+ hours (${x.length})</h2>` +
-    x.map(({o, t}) => `<div class="r"><span>${esc(o.name)} <b>${ago(t)}</b></span><button class="mini" data-nudge="${o.rosterId}" data-k="idle">Copy nudge</button></div>`).join('') +
+    x.map(({o, t}) => `<div class="r"><span>${esc(o.name)} <b>${ago(t)}</b></span>${l.commish === false ? '' : `<button class="mini" data-nudge="${o.rosterId}" data-k="idle">Copy nudge</button>`}</div>`).join('') +
     `<p class="note" style="margin:6px 0 0">Counts lineup changes and roster moves.</p></div>`;
 }
 function attn(l){
   const rows = l.owners.filter(o => !o.eliminated && (o.issues || []).length);
   if (!rows.length) return `<div class="ok">All starting lineups look set.</div>`;
   return `<div class="attn"><h2>Lineup problems (${rows.length})</h2>` + rows.map(o =>
-    `<div><b>${esc(o.name)}</b> <button class="mini" data-nudge="${o.rosterId}" data-k="lineup">Copy nudge</button>` +
+    `<div><b>${esc(o.name)}</b> ${l.commish === false ? '' : `<button class="mini" data-nudge="${o.rosterId}" data-k="lineup">Copy nudge</button>`}` +
     o.issues.map(i => `<div class="i-${i.k}">${esc(issueTxt(l, i))}</div>`).join('') + `</div>`).join('') + `</div>`;
 }
 function nudgeText(l, rid, k){
@@ -283,7 +284,11 @@ function render(){
   $('main').innerHTML = !l ? '<div class="empty">No leagues found.</div>'
     : view === 'L' ? banner(l) + attn(l) + lineups(l)
     : view === 'M' ? moves(l) : view === 'S' ? scores(l) : trending(l);
-  $('leagues').innerHTML = data.leagues.map(x => `<button data-l="${x.id}" aria-pressed="${x.id === leagueId}">${esc(x.sport.toUpperCase())} · ${esc(x.name)}${idle(x).length ? `<span class="cnt">${idle(x).length}</span>` : ''}${flagged(x) ? `<span class="cnt amb">${flagged(x)}</span>` : ''}</button>`).join('');
+  const chip = x => `<button data-l="${x.id}" aria-pressed="${x.id === leagueId}">${esc(x.sport.toUpperCase())} · ${esc(x.name)}${idle(x).length ? `<span class="cnt">${idle(x).length}</span>` : ''}${flagged(x) ? `<span class="cnt amb">${flagged(x)}</span>` : ''}</button>`;
+  const mine = data.leagues.filter(x => x.commish !== false), others = data.leagues.filter(x => x.commish === false);
+  $('leagues').innerHTML = others.length
+    ? `<div class="grp">Commissioner</div><div class="row">${mine.map(chip).join('')}</div><div class="grp">Other leagues</div><div class="row">${others.map(chip).join('')}</div>`
+    : `<div class="row">${mine.map(chip).join('')}</div>`;
   ['L','M','S','T'].forEach(k => $('v' + k).setAttribute('aria-pressed', view === k));
   $('tone').textContent = 'Tone: ' + tone;
 }
