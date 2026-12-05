@@ -89,7 +89,7 @@ function lastActive(l, o){
   return Math.max(o.lastChange || 0, o.trackingSince, ...tx);
 }
 function idle(l){
-  return l.owners.map(o => ({o, t: lastActive(l, o)}))
+  return l.owners.filter(o => !o.eliminated).map(o => ({o, t: lastActive(l, o)}))
     .filter(x => (Date.now() - x.t) / 3600e3 > IDLE_H)
     .sort((a, b) => a.t - b.t);
 }
@@ -103,8 +103,9 @@ function banner(l){
 const owner = (l, rid) => (l.owners.find(o => o.rosterId === rid) || {name: 'Team ' + rid}).name;
 
 function lineups(l){
-  const rows = [...l.owners].sort((a, b) => (a.lastChange || a.trackingSince) - (b.lastChange || b.trackingSince));
-  return `<p class="note">Stalest first. Dates reflect when a snapshot first saw a change, so they're only as precise as the check schedule.</p>` +
+  const rows = l.owners.filter(o => !o.eliminated).sort((a, b) => (a.lastChange || a.trackingSince) - (b.lastChange || b.trackingSince));
+  const gone = l.owners.length - rows.length;
+  return `<p class="note">Stalest first. Dates reflect when a snapshot first saw a change, so they're only as precise as the check schedule.${gone ? ` ${gone} eliminated team${gone > 1 ? 's' : ''} hidden.` : ''}</p>` +
     rows.map(o => {
       const t = o.lastChange || o.trackingSince;
       const c = o.lastChange ? cls(o.lastChange) : 'stale';
@@ -149,9 +150,9 @@ function moves(l){
     : '<div class="empty">No moves match yet.</div>');
 }
 
-const flagged = l => l.owners.filter(o => (o.issues || []).length).length;
+const flagged = l => l.owners.filter(o => !o.eliminated && (o.issues || []).length).length;
 function attn(l){
-  const rows = l.owners.filter(o => (o.issues || []).length);
+  const rows = l.owners.filter(o => !o.eliminated && (o.issues || []).length);
   if (!rows.length) return `<div class="ok">All starting lineups look set.</div>`;
   const txt = i => {
     const p = l.players[i.pid] || [], n = esc(p[0] || '');
