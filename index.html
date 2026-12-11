@@ -74,6 +74,7 @@ details summary::-webkit-details-marker{display:none}
     <button id="vM" aria-pressed="false">Moves</button>
     <button id="vS" aria-pressed="false">Scores</button>
     <button id="vT" aria-pressed="false">Trending</button>
+    <button id="vP" aria-pressed="false" hidden>Max PF</button>
   </div>
 </header>
 <main id="main"></main>
@@ -275,21 +276,33 @@ function trending(l){
   return `<p class="note">Across all of Sleeper, last 24 hours.</p>` + col('Most added', t.add, 'plus') + col('Most dropped', t.drop, 'minus');
 }
 
+
+/* ---------- true max PF (basketball) ---------- */
+function maxpf(l){
+  const o = (l.owners || []).filter(x => x.maxPf != null).slice().sort((a, b) => a.maxPf - b.maxPf);
+  if (!o.length) return '<div class="empty">No data yet.</div>';
+  const thru = l.maxPf && l.maxPf.through;
+  return `<p class="note">Best possible lineup each week from the whole roster (bench, IR and taxi all count), added up through week ${thru}. Lowest first.</p>` +
+    o.map((x, i) => `<div class="item game"><div class="top"><span>${i + 1}. ${esc(x.name)} <span class="team">${x.wins}-${x.losses}</span></span><b>${x.maxPf.toFixed(1)}</b></div></div>`).join('');
+}
+
 /* ---------- page ---------- */
 function render(){
   const l = data.leagues.find(x => x.id === leagueId);
   const nba = !!l && l.sport === 'nba'; // basketball scores aren't shown
   if (nba && view === 'S') view = 'L';
   $('vS').hidden = nba;
+  $('vP').hidden = !nba;
+  if (!nba && view === 'P') view = 'L';
   $('main').innerHTML = !l ? '<div class="empty">No leagues found.</div>'
     : view === 'L' ? banner(l) + attn(l) + lineups(l)
-    : view === 'M' ? moves(l) : view === 'S' ? scores(l) : trending(l);
+    : view === 'M' ? moves(l) : view === 'S' ? scores(l) : view === 'P' ? maxpf(l) : trending(l);
   const chip = x => `<button data-l="${x.id}" aria-pressed="${x.id === leagueId}">${esc(x.sport.toUpperCase())} · ${esc(x.name)}${idle(x).length ? `<span class="cnt">${idle(x).length}</span>` : ''}${flagged(x) ? `<span class="cnt amb">${flagged(x)}</span>` : ''}</button>`;
   const mine = data.leagues.filter(x => x.commish !== false), others = data.leagues.filter(x => x.commish === false);
   $('leagues').innerHTML = others.length
     ? `<div class="grp">Commissioner</div><div class="row">${mine.map(chip).join('')}</div><div class="grp">Other leagues</div><div class="row">${others.map(chip).join('')}</div>`
     : `<div class="row">${mine.map(chip).join('')}</div>`;
-  ['L','M','S','T'].forEach(k => $('v' + k).setAttribute('aria-pressed', view === k));
+  ['L','M','S','T','P'].forEach(k => $('v' + k).setAttribute('aria-pressed', view === k));
   $('tone').textContent = 'Tone: ' + tone;
 }
 function toast(m){ const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, 1600); }
@@ -311,7 +324,7 @@ document.addEventListener('click', e => {
   if (b.dataset.f) filter = b.dataset.f;
   if (b.dataset.mv) mv = b.dataset.mv;
   if (b.dataset.w) wk = +b.dataset.w;
-  if (b.id && /^v[LMST]$/.test(b.id)) view = b.id[1];
+  if (b.id && /^v[LMSTP]$/.test(b.id)) view = b.id[1];
   render();
 });
 
