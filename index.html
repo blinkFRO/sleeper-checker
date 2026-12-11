@@ -278,12 +278,24 @@ function trending(l){
 
 
 /* ---------- true max PF (basketball) ---------- */
+let pw = null, po = null;
 function maxpf(l){
   const o = (l.owners || []).filter(x => x.maxPf != null).slice().sort((a, b) => a.maxPf - b.maxPf);
   if (!o.length) return '<div class="empty">No data yet.</div>';
   const thru = l.maxPf && l.maxPf.through;
-  return `<p class="note">Best possible lineup each week from the whole roster (bench, IR and taxi all count), added up through week ${thru}. Lowest first.</p>` +
-    o.map((x, i) => `<div class="item game"><div class="top"><span>${i + 1}. ${esc(x.name)} <span class="team">${x.wins}-${x.losses}</span></span><b>${x.maxPf.toFixed(1)}</b></div></div>`).join('');
+  let out = `<p class="note">Best possible lineup each week from the whole roster (bench, IR and taxi all count), added up through week ${thru}. Lowest first. Tap a team for the player-by-player breakdown.</p>` +
+    o.map((x, i) => `<button class="item game" data-po="${x.rosterId}" style="display:block;width:100%;text-align:left"><div class="top"><span>${i + 1}. ${esc(x.name)} <span class="team">${x.wins}-${x.losses}</span></span><b>${x.maxPf.toFixed(1)}</b></div></button>`).join('');
+  const me = o.find(x => x.rosterId === po);
+  if (!me) return out;
+  const wks = Object.keys(l.maxPf.weeks).map(Number).sort((a, b) => b - a);
+  const w = wks.includes(pw) ? pw : wks[0];
+  const d = (l.maxPf.weeks[w] || {})[po];
+  out += `<h2 class="wk">${esc(me.name)}</h2><div class="row" style="margin:2px 0 6px">` + wks.map(k => `<button data-pw="${k}" aria-pressed="${k === w}">Wk ${k}</button>`).join('') + `</div>`;
+  if (!d) return out + '<div class="empty">No data for that week.</div>';
+  const mv = (l.transactions || []).filter(t => t.w === w && (t.rosterIds || []).includes(po)).map(t =>
+    [...Object.keys(t.adds || {}).map(i => 'Added ' + pl(l, i)), ...Object.keys(t.drops || {}).map(i => 'Dropped ' + pl(l, i))].join(', ')).filter(Boolean);
+  return out + `<p class="note">Week ${w}: counted ${d.t.toFixed(1)} from ${d.p.length} players on the roster in Sleeper's data. Bold names made the best lineup.${mv.length ? '<br>Moves filed under week ' + w + ': ' + mv.join('; ') : ''}</p>` +
+    d.p.map(([pid, pts, u]) => `<div class="item game"><div class="top"><span class="${u ? 'win' : ''}">${pl(l, pid)}</span><b>${pts.toFixed(1)}</b></div></div>`).join('');
 }
 
 /* ---------- page ---------- */
@@ -324,6 +336,8 @@ document.addEventListener('click', e => {
   if (b.dataset.f) filter = b.dataset.f;
   if (b.dataset.mv) mv = b.dataset.mv;
   if (b.dataset.w) wk = +b.dataset.w;
+  if (b.dataset.po) po = po === +b.dataset.po ? null : +b.dataset.po;
+  if (b.dataset.pw) pw = +b.dataset.pw;
   if (b.id && /^v[LMSTP]$/.test(b.id)) view = b.id[1];
   render();
 });
