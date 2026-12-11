@@ -118,14 +118,14 @@ function assign(cost) {
   }
   return p;
 }
-function bestLineup(pool) { // pool: [[points, fantasyPositions]]
+function bestLineup(pool) { // pool: [[points, fantasyPositions]] -> { tot, used: Set of pool indexes }
   const BIG = 1e6, cols = pool.slice();
   while (cols.length < NBA_SLOTS.length) cols.push([0, []]); // empty slots score zero
   const cost = NBA_SLOTS.map(sl => cols.map(([pts, pos]) => fits(sl, pos) ? -Math.max(pts, 0) : BIG));
   const p = assign(cost);
-  let tot = 0;
-  for (let j = 1; j <= cols.length; j++) if (p[j] && cost[p[j] - 1][j - 1] < BIG) tot -= cost[p[j] - 1][j - 1];
-  return tot;
+  let tot = 0; const used = new Set();
+  for (let j = 1; j <= cols.length; j++) if (p[j] && cost[p[j] - 1][j - 1] < BIG) { tot -= cost[p[j] - 1][j - 1]; if (j <= pool.length) used.add(j - 1); }
+  return { tot, used };
 }
 
 const prev = await readJson(DATA, { leagues: [] });
@@ -287,7 +287,7 @@ for (const sport of cfg.sports) {
       if (sport === 'nba') {
         const lastReg = Number(lg.settings?.playoff_week_start || 19) - 1;
         const upto = Math.min(lw, lastReg);
-        const fresh = !old?.maxPf || old.maxPf.season !== state.seasonUsed || old.maxPf.v !== 1;
+        const fresh = !old?.maxPf || old.maxPf.season !== state.seasonUsed || old.maxPf.v !== 2;
         const wkMap = fresh ? {} : { ...old.maxPf.weeks };
         const taxiOf = new Map(rosters.map(r => [r.roster_id, new Set(r.taxi || [])]));
         for (let w = fresh ? 1 : Math.max(1, upto - 1); w <= upto; w++) {
@@ -298,22 +298,27 @@ for (const sport of cfg.sports) {
               const taxi = taxiOf.get(m.roster_id) || new Set();
               const pool = Object.entries(m.players_points || {})
                 .filter(([pid]) => !cfg.maxPfExcludeTaxi || !taxi.has(pid))
-                .map(([pid, pts]) => [pts || 0, (players[pid] || [])[4] || []]);
-              out[m.roster_id] = Math.round(bestLineup(pool) * 100) / 100;
+                .map(([pid, pts]) => [pts || 0, (players[pid] || [])[4] || [], pid]);
+              const { tot, used } = bestLineup(pool);
+              out[m.roster_id] = {
+                t: Math.round(tot * 100) / 100,
+                p: pool.map((x, i) => [x[2], Math.round(x[0] * 100) / 100, used.has(i) ? 1 : 0]).sort((a, b) => b[1] - a[1]),
+              };
             }
             wkMap[w] = out;
           } catch (e) { console.warn(`Max PF ${lg.name} week ${w}: ${e.message}`); }
         }
         const totals = {};
-        Object.values(wkMap).forEach(o => Object.entries(o).forEach(([rid, v]) => { totals[rid] = (totals[rid] || 0) + v; }));
+        Object.values(wkMap).forEach(o => Object.entries(o).forEach(([rid, v]) => { totals[rid] = (totals[rid] || 0) + v.t; }));
         owners.forEach(o => { o.maxPf = Math.round((totals[o.rosterId] || 0) * 100) / 100; });
-        maxPf = { season: state.seasonUsed, v: 1, weeks: wkMap, through: upto };
+        maxPf = { season: state.seasonUsed, v: 2, weeks: wkMap, through: upto };
       }
 
       // Only ship names for players we actually mention.
       const ids = new Set();
       owners.forEach(o => { o.starters.forEach(i => ids.add(i)); o.history.forEach(h => [...h.added, ...h.removed, ...(h.moves || []).flatMap(m => [m.from, m.to])].forEach(i => { if (i && i !== '0') ids.add(i); })); });
       transactions.forEach(t => { Object.keys(t.adds).forEach(i => ids.add(i)); Object.keys(t.drops).forEach(i => ids.add(i)); });
+      if (maxPf) Object.values(maxPf.weeks).forEach(o => Object.values(o).forEach(x => x.p.forEach(r => ids.add(r[0]))));
       const names = {};
       ids.forEach(i => { names[i] = players[i] || [i, '', '']; });
 
