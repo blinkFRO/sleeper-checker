@@ -21,15 +21,15 @@ async function get(path) {
 async function loadPlayers(sport) {
   const file = `${CACHE}/players-${sport}.json`;
   let cached = await readJson(file, null);
-  if (!cached || cached.v !== 2 || now - cached.fetchedAt > DAY) {
+  if (!cached || cached.v !== 3 || now - cached.fetchedAt > DAY) {
     try {
       const all = await get(`/players/${sport}`);
       const slim = {};
       for (const [id, p] of Object.entries(all)) {
         const name = p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || id;
-        slim[id] = [name, p.position || '', p.team || '', p.injury_status || ''];
+        slim[id] = [name, p.position || '', p.team || '', p.injury_status || '', p.fantasy_positions || []];
       }
-      cached = { v: 2, fetchedAt: now, players: slim };
+      cached = { v: 3, fetchedAt: now, players: slim };
       await fs.mkdir(CACHE, { recursive: true });
       await fs.writeFile(file, JSON.stringify(cached));
     } catch (e) {
@@ -91,6 +91,41 @@ function tally(done) {
     }
   }
   return out;
+}
+
+// ---- True Max PF (basketball): best possible lineup from the whole roster each week ----
+const NBA_SLOTS = ['G', 'G', 'G', 'F', 'F', 'F', 'C', 'UTIL', 'UTIL', 'UTIL'];
+const fits = (slot, pos) => slot === 'UTIL' || (pos || []).some(x => slot === 'G' ? x === 'PG' || x === 'SG' : slot === 'F' ? x === 'SF' || x === 'PF' : x === 'C');
+// Hungarian algorithm (minimise cost), rows <= cols. Returns p where p[col] = row (1-based).
+function assign(cost) {
+  const n = cost.length, m = cost[0].length, INF = 1e18;
+  const u = Array(n + 1).fill(0), v = Array(m + 1).fill(0), p = Array(m + 1).fill(0), way = Array(m + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i; let j0 = 0;
+    const minv = Array(m + 1).fill(INF), used = Array(m + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0]; let delta = INF, j1 = 0;
+      for (let j = 1; j <= m; j++) if (!used[j]) {
+        const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+        if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+        if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+      }
+      for (let j = 0; j <= m; j++) { if (used[j]) { u[p[j]] += delta; v[j] -= delta; } else minv[j] -= delta; }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0);
+  }
+  return p;
+}
+function bestLineup(pool) { // pool: [[points, fantasyPositions]]
+  const BIG = 1e6, cols = pool.slice();
+  while (cols.length < NBA_SLOTS.length) cols.push([0, []]); // empty slots score zero
+  const cost = NBA_SLOTS.map(sl => cols.map(([pts, pos]) => fits(sl, pos) ? -Math.max(pts, 0) : BIG));
+  const p = assign(cost);
+  let tot = 0;
+  for (let j = 1; j <= cols.length; j++) if (p[j] && cost[p[j] - 1][j - 1] < BIG) tot -= cost[p[j] - 1][j - 1];
+  return tot;
 }
 
 const prev = await readJson(DATA, { leagues: [] });
@@ -156,6 +191,8 @@ for (const sport of cfg.sports) {
         const eliminated = chopped && raw.length > 0 && raw.every(p => !p || p === '0');
         const rec = {
           rosterId: r.roster_id,
+          wins: r.settings?.wins || 0,
+          losses: r.settings?.losses || 0,
           eliminated,
           name: u?.display_name || 'Unassigned',
           team: u?.metadata?.team_name || '',
@@ -244,6 +281,35 @@ for (const sport of cfg.sports) {
       }
       const scoreboard = sport === 'nba' ? [] : [...sbMap.values()].sort((a, b) => b.week - a.week);
 
+      // True Max PF (basketball only). Whole roster counts (bench, IR and taxi); set maxPfExcludeTaxi in config.json to leave taxi out.
+      // First run reads every regular-season week, later runs re-read only the last two.
+      let maxPf = null;
+      if (sport === 'nba') {
+        const lastReg = Number(lg.settings?.playoff_week_start || 19) - 1;
+        const upto = Math.min(lw, lastReg);
+        const fresh = !old?.maxPf || old.maxPf.season !== state.seasonUsed || old.maxPf.v !== 1;
+        const wkMap = fresh ? {} : { ...old.maxPf.weeks };
+        const taxiOf = new Map(rosters.map(r => [r.roster_id, new Set(r.taxi || [])]));
+        for (let w = fresh ? 1 : Math.max(1, upto - 1); w <= upto; w++) {
+          try {
+            const ms = (await get(`/league/${lg.league_id}/matchups/${w}`)) || [];
+            const out = {};
+            for (const m of ms) {
+              const taxi = taxiOf.get(m.roster_id) || new Set();
+              const pool = Object.entries(m.players_points || {})
+                .filter(([pid]) => !cfg.maxPfExcludeTaxi || !taxi.has(pid))
+                .map(([pid, pts]) => [pts || 0, (players[pid] || [])[4] || []]);
+              out[m.roster_id] = Math.round(bestLineup(pool) * 100) / 100;
+            }
+            wkMap[w] = out;
+          } catch (e) { console.warn(`Max PF ${lg.name} week ${w}: ${e.message}`); }
+        }
+        const totals = {};
+        Object.values(wkMap).forEach(o => Object.entries(o).forEach(([rid, v]) => { totals[rid] = (totals[rid] || 0) + v; }));
+        owners.forEach(o => { o.maxPf = Math.round((totals[o.rosterId] || 0) * 100) / 100; });
+        maxPf = { season: state.seasonUsed, v: 1, weeks: wkMap, through: upto };
+      }
+
       // Only ship names for players we actually mention.
       const ids = new Set();
       owners.forEach(o => { o.starters.forEach(i => ids.add(i)); o.history.forEach(h => [...h.added, ...h.removed, ...(h.moves || []).flatMap(m => [m.from, m.to])].forEach(i => { if (i && i !== '0') ids.add(i); })); });
@@ -253,7 +319,7 @@ for (const sport of cfg.sports) {
 
       leaguesOut.push({
         id: lg.league_id, name: lg.name, commish, sport, season: state.seasonUsed, week: lw,
-        owners, transactions, scoreboard, activity: { season: state.seasonUsed, v: 3, weeks: actWeeks }, players: names,
+        owners, transactions, scoreboard, maxPf, activity: { season: state.seasonUsed, v: 3, weeks: actWeeks }, players: names,
       });
     } catch (e) {
       console.warn(`League ${lg.name} failed: ${e.message}`);
