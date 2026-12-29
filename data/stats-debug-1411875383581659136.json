@@ -1,0 +1,24 @@
+{
+ "league": "Hold Out Hoopers",
+ "at": "2026-12-29T01:40:00.457Z",
+ "entries": [
+  {
+   "url": "https://api.sleeper.com/stats/nba/2026/1?season_type=regular",
+   "shape": "array",
+   "rows": 1592,
+   "sample": "{\"status\":null,\"date\":\"2026-10-20\",\"stats\":{},\"category\":\"stat\",\"last_modified\":1792522800685,\"week\":1,\"season\":\"2026\",\"season_type\":\"regular\",\"sport\":\"nba\",\"player\":{\"fantasy_positions\":[\"PG\"],\"first_name\":\"Mike\",\"injury_body_part\":null,\"injury_notes\":null,\"injury_start_date\":null,\"injury_status\":null,\"last_name\":\"Conley\",\"metadata\":{\"channel_id\":\"1113936502905110528\"},\"news_updated\":1797535819530,\"position\":\"PG\",\"team\":\"BOS\",\"team_abbr\":null,\"team_changed_at\":null,\"years_exp\":19},\"team\":\"BOS\",\"player_id\":\"1200\",\"opponent\":\"DET\",\"updated_at\":1792522800685,\"game_id\":\"1392938570779463680\",\"week_shard\":\"1_5\",\"company\":\"sportradar\"}"
+  },
+  {
+   "check": "Jamal Murray",
+   "week": 1,
+   "expected": 74,
+   "got": 74
+  },
+  {
+   "check": "Jamal Murray",
+   "week": 5,
+   "expected": 206,
+   "got": 206
+  }
+ ]
+}
