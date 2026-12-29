@@ -1,6 +1,23 @@
 {
   "username": "blinkFRO",
-  "sports": ["nfl", "nba"],
+  "sports": [
+    "nfl",
+    "nba"
+  ],
   "commissionerOnly": false,
-  "excludeLeagues": ["dead league"]
+  "excludeLeagues": [
+    "dead league"
+  ],
+  "statsCheck": [
+    {
+      "player": "Jamal Murray",
+      "week": 1,
+      "expected": 74
+    },
+    {
+      "player": "Jamal Murray",
+      "week": 5,
+      "expected": 206
+    }
+  ]
 }
