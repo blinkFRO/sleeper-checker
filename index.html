@@ -75,6 +75,7 @@ details summary::-webkit-details-marker{display:none}
     <button id="vS" aria-pressed="false">Scores</button>
     <button id="vT" aria-pressed="false">Trending</button>
     <button id="vP" aria-pressed="false" hidden>Max PF</button>
+    <button id="vR" aria-pressed="false" hidden>Top 20</button>
   </div>
 </header>
 <main id="main"></main>
@@ -298,6 +299,22 @@ function maxpf(l){
     d.p.map(([pid, pts, u]) => `<div class="item game"><div class="top"><span class="${u ? 'win' : ''}">${pl(l, pid)}</span><b>${pts.toFixed(1)}</b></div></div>`).join('');
 }
 
+/* ---------- top 10 scorers by position (basketball) ---------- */
+let pp = 'PG';
+function topPos(l){
+  const W = l.maxPf && l.maxPf.weeks;
+  if (!W) return '<div class="empty">No data yet.</div>';
+  const tot = {}, own = {}, nm = {};
+  (l.owners || []).forEach(o => { nm[o.rosterId] = o.name; });
+  Object.keys(W).map(Number).sort((a, b) => a - b).forEach(w => Object.entries(W[w]).forEach(([rid, d]) => d.p.forEach(([pid, pts]) => {
+    tot[pid] = (tot[pid] || 0) + pts; own[pid] = nm[rid] || '';
+  })));
+  const list = Object.keys(tot).filter(pid => ((l.players || {})[pid] || [])[1] === pp).sort((a, b) => tot[b] - tot[a]).slice(0, 20);
+  return `<p class="note">Total fantasy points this season by primary position, from every roster's weekly data. Players nobody has rostered are missing, and so are points scored while on a roster that dropped them.</p>` +
+    `<div class="row" style="margin:2px 0 6px">` + ['PG', 'SG', 'SF', 'PF', 'C'].map(k => `<button data-pp="${k}" aria-pressed="${k === pp}">${k}</button>`).join('') + `</div>` +
+    (list.length ? list.map((pid, i) => `<div class="item game"><div class="top"><span>${i + 1}. ${pl(l, pid)} <span class="team">${esc(own[pid])}</span></span><b>${tot[pid].toFixed(1)}</b></div></div>`).join('') : '<div class="empty">No players.</div>');
+}
+
 /* ---------- page ---------- */
 function render(){
   const l = data.leagues.find(x => x.id === leagueId);
@@ -305,16 +322,17 @@ function render(){
   if (nba && view === 'S') view = 'L';
   $('vS').hidden = nba;
   $('vP').hidden = !nba;
-  if (!nba && view === 'P') view = 'L';
+  $('vR').hidden = !nba;
+  if (!nba && (view === 'P' || view === 'R')) view = 'L';
   $('main').innerHTML = !l ? '<div class="empty">No leagues found.</div>'
     : view === 'L' ? banner(l) + attn(l) + lineups(l)
-    : view === 'M' ? moves(l) : view === 'S' ? scores(l) : view === 'P' ? maxpf(l) : trending(l);
+    : view === 'M' ? moves(l) : view === 'S' ? scores(l) : view === 'P' ? maxpf(l) : view === 'R' ? topPos(l) : trending(l);
   const chip = x => `<button data-l="${x.id}" aria-pressed="${x.id === leagueId}">${esc(x.sport.toUpperCase())} · ${esc(x.name)}${idle(x).length ? `<span class="cnt">${idle(x).length}</span>` : ''}${flagged(x) ? `<span class="cnt amb">${flagged(x)}</span>` : ''}</button>`;
   const mine = data.leagues.filter(x => x.commish !== false), others = data.leagues.filter(x => x.commish === false);
   $('leagues').innerHTML = others.length
     ? `<div class="grp">Commissioner</div><div class="row">${mine.map(chip).join('')}</div><div class="grp">Other leagues</div><div class="row">${others.map(chip).join('')}</div>`
     : `<div class="row">${mine.map(chip).join('')}</div>`;
-  ['L','M','S','T','P'].forEach(k => $('v' + k).setAttribute('aria-pressed', view === k));
+  ['L','M','S','T','P','R'].forEach(k => $('v' + k).setAttribute('aria-pressed', view === k));
   $('tone').textContent = 'Tone: ' + tone;
 }
 function toast(m){ const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, 1600); }
@@ -338,7 +356,8 @@ document.addEventListener('click', e => {
   if (b.dataset.w) wk = +b.dataset.w;
   if (b.dataset.po) po = po === +b.dataset.po ? null : +b.dataset.po;
   if (b.dataset.pw) pw = +b.dataset.pw;
-  if (b.id && /^v[LMSTP]$/.test(b.id)) view = b.id[1];
+  if (b.dataset.pp) pp = b.dataset.pp;
+  if (b.id && /^v[LMSTPR]$/.test(b.id)) view = b.id[1];
   render();
 });
 
