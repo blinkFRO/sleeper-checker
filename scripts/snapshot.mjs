@@ -128,6 +128,38 @@ function bestLineup(pool) { // pool: [[points, fantasyPositions]] -> { tot, used
   return { tot, used };
 }
 
+// ---- Game-by-game stats (basketball): every game counts toward a player's season total ----
+// Sleeper's matchup data only credits one game per player per week in lock-in leagues, so totals come from raw stats instead.
+// Tries a couple of Sleeper stats URLs; whatever it learns about their shape is written to data/stats-debug-<league>.json.
+const STAT_URLS = (season, w) => [
+  `https://api.sleeper.com/stats/nba/${season}/${w}?season_type=regular`,
+  `https://api.sleeper.app/v1/stats/nba/regular/${season}/${w}`,
+];
+async function loadWeekStats(season, w, scoring, dbg) {
+  for (const url of STAT_URLS(season, w)) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) { dbg.push({ url, status: r.status }); continue; }
+      const j = await r.json();
+      const rows = Array.isArray(j) ? j : Object.entries(j || {}).map(([pid, v]) => ({ player_id: v?.player_id ?? pid, ...(v || {}) }));
+      const out = {};
+      for (const row of rows) {
+        const pid = String(row.player_id ?? row.id ?? '');
+        const st = row.stats || row;
+        if (!pid) continue;
+        let pts = 0;
+        for (const [k, mult] of Object.entries(scoring)) pts += (Number(st[k]) || 0) * mult;
+        if (pts) out[pid] = (out[pid] || 0) + pts;
+      }
+      for (const k of Object.keys(out)) out[k] = Math.round(out[k] * 100) / 100;
+      if (!dbg.some(d => d.sample)) dbg.push({ url, shape: Array.isArray(j) ? 'array' : 'object', rows: rows.length, sample: JSON.stringify(rows[0] ?? null).slice(0, 700) });
+      if (Object.keys(out).length) return out;
+      dbg.push({ url, note: `week ${w}: no scoring-setting keys matched` });
+    } catch (e) { dbg.push({ url, error: e.message }); }
+  }
+  return null;
+}
+
 const prev = await readJson(DATA, { leagues: [] });
 const prevLeagues = new Map(prev.leagues.map(l => [l.id, l]));
 
@@ -314,17 +346,59 @@ for (const sport of cfg.sports) {
         maxPf = { season: state.seasonUsed, v: 2, weeks: wkMap, through: upto };
       }
 
+      // Season totals from every game (basketball only). Cached per league in data/stats-<league>.json.
+      let topScorers = null;
+      if (sport === 'nba') {
+        const dbg = [];
+        try {
+          const scoring = lg.scoring_settings || {};
+          const lastReg2 = Number(lg.settings?.playoff_week_start || 19) - 1;
+          const upto2 = Math.min(lw, lastReg2);
+          const file = `data/stats-${lg.league_id}.json`;
+          const sig = JSON.stringify(scoring);
+          const c = await readJson(file, null);
+          const fresh2 = !c || c.v !== 1 || String(c.season) !== String(state.seasonUsed) || c.sig !== sig;
+          const wk = fresh2 ? {} : c.weeks;
+          for (let w = fresh2 ? 1 : Math.max(1, upto2 - 1); w <= upto2; w++) {
+            const got = await loadWeekStats(state.seasonUsed, w, scoring, dbg);
+            if (got) wk[w] = got;
+          }
+          if (Object.keys(wk).length) {
+            await fs.writeFile(file, JSON.stringify({ v: 1, season: state.seasonUsed, sig, weeks: wk }));
+            const totals = {};
+            Object.values(wk).forEach(o => Object.entries(o).forEach(([pid, v]) => { totals[pid] = (totals[pid] || 0) + v; }));
+            // Spot checks so a wrong scoring match is easy to spot: set "statsCheck" in config.json.
+            for (const ck of cfg.statsCheck || []) {
+              const pid = Object.keys(players).find(i => players[i][0] === ck.player);
+              dbg.push({ check: ck.player, week: ck.week, expected: ck.expected, got: pid ? (wk[ck.week] || {})[pid] ?? null : 'player not found' });
+            }
+            const nowOwner = {};
+            rosters.forEach(r => (r.players || []).forEach(pid => { nowOwner[pid] = owners.find(o => o.rosterId === r.roster_id)?.name || ''; }));
+            const byPos = {};
+            Object.keys(totals).sort((a, b) => totals[b] - totals[a]).forEach(pid => {
+              const pos = (players[pid] || [])[1];
+              if (!pos) return;
+              (byPos[pos] = byPos[pos] || []);
+              if (byPos[pos].length < 20) byPos[pos].push([pid, Math.round(totals[pid] * 100) / 100, nowOwner[pid] || 'FA']);
+            });
+            topScorers = { season: state.seasonUsed, through: upto2, byPos };
+          }
+        } catch (e) { dbg.push({ error: e.message }); }
+        await fs.writeFile(`data/stats-debug-${lg.league_id}.json`, JSON.stringify({ league: lg.name, at: new Date(now).toISOString(), entries: dbg }, null, 1));
+      }
+
       // Only ship names for players we actually mention.
       const ids = new Set();
       owners.forEach(o => { o.starters.forEach(i => ids.add(i)); o.history.forEach(h => [...h.added, ...h.removed, ...(h.moves || []).flatMap(m => [m.from, m.to])].forEach(i => { if (i && i !== '0') ids.add(i); })); });
       transactions.forEach(t => { Object.keys(t.adds).forEach(i => ids.add(i)); Object.keys(t.drops).forEach(i => ids.add(i)); });
+      if (topScorers) Object.values(topScorers.byPos).forEach(a => a.forEach(r => ids.add(r[0])));
       if (maxPf) Object.values(maxPf.weeks).forEach(o => Object.values(o).forEach(x => x.p.forEach(r => ids.add(r[0]))));
       const names = {};
       ids.forEach(i => { names[i] = players[i] || [i, '', '']; });
 
       leaguesOut.push({
         id: lg.league_id, name: lg.name, commish, sport, season: state.seasonUsed, week: lw,
-        owners, transactions, scoreboard, maxPf, activity: { season: state.seasonUsed, v: 3, weeks: actWeeks }, players: names,
+        owners, transactions, scoreboard, maxPf, topScorers, activity: { season: state.seasonUsed, v: 3, weeks: actWeeks }, players: names,
       });
     } catch (e) {
       console.warn(`League ${lg.name} failed: ${e.message}`);
