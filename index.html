@@ -302,6 +302,13 @@ function maxpf(l){
 /* ---------- top 10 scorers by position (basketball) ---------- */
 let pp = 'PG';
 function topPos(l){
+  const tabs = `<div class="row" style="margin:2px 0 6px">` + ['PG', 'SG', 'SF', 'PF', 'C'].map(k => `<button data-pp="${k}" aria-pressed="${k === pp}">${k}</button>`).join('') + `</div>`;
+  const T = l.topScorers && l.topScorers.byPos;
+  if (T) {
+    const list = T[pp] || [];
+    return `<p class="note">Season fantasy points from every game, by primary position, through week ${l.topScorers.through}. FA means not on any roster right now.</p>` + tabs +
+      (list.length ? list.map(([pid, pts, who], i) => `<div class="item game"><div class="top"><span>${i + 1}. ${pl(l, pid)} <span class="team">${esc(who)}</span></span><b>${pts.toFixed(1)}</b></div></div>`).join('') : '<div class="empty">No players.</div>');
+  }
   const W = l.maxPf && l.maxPf.weeks;
   if (!W) return '<div class="empty">No data yet.</div>';
   const tot = {}, own = {}, nm = {};
@@ -310,8 +317,7 @@ function topPos(l){
     tot[pid] = (tot[pid] || 0) + pts; own[pid] = nm[rid] || '';
   })));
   const list = Object.keys(tot).filter(pid => ((l.players || {})[pid] || [])[1] === pp).sort((a, b) => tot[b] - tot[a]).slice(0, 20);
-  return `<p class="note">Total fantasy points this season by primary position, from every roster's weekly data. Players nobody has rostered are missing, and so are points scored while on a roster that dropped them.</p>` +
-    `<div class="row" style="margin:2px 0 6px">` + ['PG', 'SG', 'SF', 'PF', 'C'].map(k => `<button data-pp="${k}" aria-pressed="${k === pp}">${k}</button>`).join('') + `</div>` +
+  return `<p class="note">Game-by-game stats didn't load, so this shows one best game per player per week from the matchup data, not full totals.</p>` + tabs +
     (list.length ? list.map((pid, i) => `<div class="item game"><div class="top"><span>${i + 1}. ${pl(l, pid)} <span class="team">${esc(own[pid])}</span></span><b>${tot[pid].toFixed(1)}</b></div></div>`).join('') : '<div class="empty">No players.</div>');
 }
 
