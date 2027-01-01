@@ -1,12 +1,12 @@
 {
  "league": "Hold Out Hoopers",
- "at": "2027-01-01T18:42:33.912Z",
+ "at": "2027-01-01T19:42:18.980Z",
  "entries": [
   {
    "url": "https://api.sleeper.com/stats/nba/2026/10?season_type=regular",
    "shape": "array",
    "rows": 1970,
-   "sample": "{\"status\":null,\"date\":\"2026-12-21\",\"stats\":{\"q2_sp\":178,\"reb\":3,\"plus_minus\":-5,\"min\":21.57,\"blk_stl\":4,\"fga\":2,\"h1_reb\":1,\"h2_reb\":2,\"fgmi\":1,\"pts\":3,\"q1_reb\":1,\"tpa\":2,\"dreb\":3,\"fgm\":1,\"pts_std\":14,\"pts_reb\":6,\"stl\":4,\"q1_sp\":280,\"reb_ast\":4,\"q4_ast\":1,\"ast\":1,\"q3_sp\":323,\"h2_sp\":836,\"pf\":2,\"h1_sp\":458,\"q1_pts\":3,\"q4_sp\":513,\"h2_ast\":1,\"sp\":1294,\"q4_reb\":2,\"h1_pts\":3,\"tpm\":1,\"pts_reb_ast\":7,\"pts_std_dfs\":20.1,\"tpmi\":1,\"pts_ast\":4},\"category\":\"stat\",\"last_modified\":1797906350390,\"week\":10,\"season\":\"2026\",\"season_type\":\"regular\",\"sport\":\"nba\",\"player\":{\"fantasy_positions\":[\"PG\",\"SG\"],\"first_name\":\"Kentavious\",\"injury_body_part\":\"Toe\",\"injury_notes\":\"Sprain\",\"injury_start_date\":null,\"injury_s"
+   "sample": "{\"status\":null,\"date\":\"2026-12-21\",\"stats\":{\"q2_sp\":178,\"reb\":3,\"plus_minus\":-5,\"min\":21.57,\"blk_stl\":4,\"fga\":2,\"h1_reb\":1,\"h2_reb\":2,\"fgmi\":1,\"pts\":3,\"q1_reb\":1,\"tpa\":2,\"dreb\":3,\"fgm\":1,\"pts_std\":14,\"pts_reb\":6,\"stl\":4,\"q1_sp\":280,\"reb_ast\":4,\"q4_ast\":1,\"ast\":1,\"q3_sp\":323,\"h2_sp\":836,\"pf\":2,\"h1_sp\":458,\"q1_pts\":3,\"q4_sp\":513,\"h2_ast\":1,\"sp\":1294,\"q4_reb\":2,\"h1_pts\":3,\"tpm\":1,\"pts_reb_ast\":7,\"pts_std_dfs\":20.1,\"tpmi\":1,\"pts_ast\":4},\"category\":\"stat\",\"last_modified\":1797906350390,\"week\":10,\"season\":\"2026\",\"season_type\":\"regular\",\"sport\":\"nba\",\"player_id\":\"1141\",\"player\":{\"fantasy_positions\":[\"PG\",\"SG\"],\"first_name\":\"Kentavious\",\"injury_body_part\":\"Toe\",\"injury_notes\":\"Sprain\",\"injury_start_d"
   },
   {
    "check": "Jamal Murray",
